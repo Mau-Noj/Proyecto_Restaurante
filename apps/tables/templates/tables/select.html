@@ -35,13 +35,21 @@
 
 <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-4">
 {% for table in tables %}
-<a href="{% url 'tables:detail' table.number %}" class="glass-panel rounded-xl border {% if table.is_occupied %}border-red-500/30 hover:border-red-500/60{% else %}border-neon-cyan/30 hover:border-neon-cyan{% endif %} transition-colors flex flex-col items-center justify-center gap-2 aspect-square">
+<a href="{% url 'tables:detail' table.number %}" class="glass-panel rounded-xl border transition-colors flex flex-col items-center justify-center gap-2 aspect-square
+{% if table.status == 'LIBRE' %} border-emerald-500/30 hover:border-emerald-500/60
+{% elif table.status == 'OCUPADA' %} border-red-500/30 hover:border-red-500/60
+{% elif table.status == 'CUENTA_PEDIDA' %} border-amber-500/30 hover:border-amber-500/60
+{% elif table.status == 'RESERVADA' %} border-sky-500/30 hover:border-sky-500/60
+{% else %} border-gray-500/30 hover:border-gray-500/60
+{% endif %}">
 <span class="font-headline-lg text-3xl font-bold text-white">{{ table.number }}</span>
-{% if table.is_occupied %}
-<span class="text-[10px] font-label-md uppercase tracking-widest text-red-400">Ocupada</span>
-{% else %}
-<span class="text-[10px] font-label-md uppercase tracking-widest text-neon-cyan">Libre</span>
-{% endif %}
+<span class="text-[10px] font-label-md uppercase tracking-widest
+{% if table.status == 'LIBRE' %} text-emerald-400
+{% elif table.status == 'OCUPADA' %} text-red-400
+{% elif table.status == 'CUENTA_PEDIDA' %} text-amber-400
+{% elif table.status == 'RESERVADA' %} text-sky-400
+{% else %} text-gray-400
+{% endif %}">{{ table.get_status_display }}</span>
 </a>
 {% endfor %}
 </div>
