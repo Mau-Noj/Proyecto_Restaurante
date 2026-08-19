@@ -232,6 +232,29 @@
       var(--scallop) calc(2 * var(--scallop));
   }
 
+  .nav-toggle {
+    display: none; margin-left: auto; padding: 8px; background: none; border: 1px solid var(--border-strong);
+    cursor: pointer; align-items: center; justify-content: center; gap: 4px; flex-direction: column;
+  }
+  .nav-toggle span { display: block; width: 20px; height: 2px; background: var(--linen); transition: transform .2s ease, opacity .2s ease; }
+  .nav-toggle[aria-expanded="true"] span:nth-child(1) { transform: translateY(6px) rotate(45deg); }
+  .nav-toggle[aria-expanded="true"] span:nth-child(2) { opacity: 0; }
+  .nav-toggle[aria-expanded="true"] span:nth-child(3) { transform: translateY(-6px) rotate(-45deg); }
+  .nav-toggle:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
+
+  .mobile-nav {
+    display: none; flex-direction: column; max-height: 0; overflow: hidden;
+    background: var(--surface); border-bottom: 1px solid var(--border);
+    transition: max-height .25s ease;
+  }
+  .mobile-nav.is-open { max-height: 560px; }
+  .mobile-nav a {
+    font-family: var(--font-body); font-weight: 600; font-size: 14px; letter-spacing: 0.02em;
+    text-decoration: none; color: var(--linen-dim); padding: 13px 22px; border-top: 1px solid var(--border);
+  }
+  .mobile-nav a:first-child { border-top: none; }
+  .mobile-nav a:hover, .mobile-nav a:focus-visible { color: var(--linen); background: var(--surface-2); }
+
   /* ---------- hero: menu cover ---------- */
 
   .hero { position: relative; padding: 80px 24px 76px; display: flex; justify-content: center; }
@@ -620,6 +643,19 @@
       </a>
     </nav>
   </div>
+  <nav class="mobile-nav" id="mobile-nav" aria-label="Navegación de módulos (móvil)">
+    <a href="#soporte">Soporte</a>
+    <a href="#auth">Seguridad</a>
+    <a href="#personal">Personal</a>
+    <a href="#mesas">Mesas</a>
+    <a href="#kds">Cocina/Bar</a>
+    <a href="#pagos">Pagos</a>
+    <a href="#catalogo">Catálogo</a>
+    <a href="#inventario">Inventario</a>
+    <a href="#infra">Infraestructura</a>
+    <a href="#calculadora">Arma tu plan</a>
+    <a href="#inversion">Inversión</a>
+  </nav>
 </div>
 
 <header class="hero">
