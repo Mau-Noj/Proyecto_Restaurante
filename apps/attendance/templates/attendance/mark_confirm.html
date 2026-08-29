@@ -35,11 +35,17 @@ Marcar {% if preview_type == "ENTRADA" %}Entrada{% else %}Salida{% endif %}
 </h1>
 <p class="text-gray-300 text-sm mb-8">{{ employee.user.get_full_name|default:employee.user.username }}</p>
 
-<form method="post" action="{% url 'attendance:mark_confirm' %}?k={{ kiosk.pk }}&t={{ token }}">
+<form method="post" action="{% url 'attendance:mark_confirm' %}">
 {% csrf_token %}
+<input type="hidden" name="k" value="{{ kiosk.pk }}"/>
+<input type="hidden" name="mode" value="{{ mode }}"/>
+<input type="hidden" name="t" value="{{ token }}"/>
+{% if owner_id %}<input type="hidden" name="e" value="{{ owner_id }}"/>{% endif %}
 <button type="submit" class="w-full h-12 bg-gradient-to-r from-neon-cyan/20 to-neon-violet/20 border border-neon-cyan/50 text-white rounded-xl font-headline-sm text-sm tracking-widest uppercase hover:bg-neon-cyan/30 transition-all">Confirmar</button>
 </form>
+{% if mode != "entrada" %}
 <p class="text-gray-500 text-xs mt-4">El código vence en unos segundos — si expira, volvé a escanear el QR.</p>
+{% endif %}
 </main>
 </body>
 </html>
