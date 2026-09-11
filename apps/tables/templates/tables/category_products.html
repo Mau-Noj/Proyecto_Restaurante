@@ -37,7 +37,12 @@
 
 <div class="grid grid-cols-2 sm:grid-cols-3 gap-4 mb-8">
 {% for item in products %}
-<div class="glass-panel rounded-xl border {% if item.quantity > 0 %}border-neon-cyan/50{% else %}border-white/10{% endif %} overflow-hidden flex flex-col transition-colors">
+<div class="glass-panel rounded-xl border {% if item.quantity > 0 %}border-neon-cyan/50{% else %}border-white/10{% endif %} overflow-hidden flex flex-col transition-colors relative">
+{% if item.stock_status == "CRITICO" %}
+<span class="absolute top-1.5 left-1.5 z-10 px-2 py-0.5 rounded-full bg-red-500/20 border border-red-500/50 text-red-400 text-[10px] font-label-md uppercase tracking-wide">Agotándose</span>
+{% elif item.stock_status == "BAJO" %}
+<span class="absolute top-1.5 left-1.5 z-10 px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/50 text-amber-400 text-[10px] font-label-md uppercase tracking-wide">Stock bajo</span>
+{% endif %}
 <img src="{{ item.product.image_url }}" alt="{{ item.product.name }}" class="w-full h-28 object-cover" loading="lazy"/>
 <div class="p-3 flex flex-col items-center gap-2 flex-1">
 <span class="text-white text-xs sm:text-sm font-medium text-center leading-tight">{{ item.product.name }}</span>

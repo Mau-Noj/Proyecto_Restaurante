@@ -35,6 +35,7 @@ class OrderItem(models.Model):
         PENDIENTE = "PENDIENTE", "Pendiente"
         EN_PREPARACION = "EN_PREPARACION", "En preparación"
         ENTREGADO = "ENTREGADO", "Entregado"
+        CANCELADO = "CANCELADO", "Cancelado"
 
     order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name="items")
     product = models.ForeignKey("catalog.Product", on_delete=models.PROTECT)

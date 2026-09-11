@@ -28,6 +28,17 @@ def _cart_quantity(table_cart: dict, product_id) -> int:
     return table_cart.get(str(product_id), {}).get("quantity", 0)
 
 
+def _stock_status(product) -> str | None:
+    """Peor estado de stock entre los ingredientes de la receta del producto,
+    para avisarle al mesero antes de que lo pida (None si no lleva receta)."""
+    statuses = {recipe_item.ingredient.status for recipe_item in product.recipe_items.all()}
+    if "CRITICO" in statuses:
+        return "CRITICO"
+    if "BAJO" in statuses:
+        return "BAJO"
+    return None
+
+
 @login_required(login_url="accounts:login_empleado")
 def table_select(request):
     tables = Table.objects.order_by("number")
@@ -73,8 +84,9 @@ def category_products(request, number, category_id):
             "product": product,
             "quantity": table_cart.get(str(product.pk), {}).get("quantity", 0),
             "notes": table_cart.get(str(product.pk), {}).get("notes", ""),
+            "stock_status": _stock_status(product),
         }
-        for product in category.products.all()
+        for product in category.products.prefetch_related("recipe_items__ingredient")
     ]
     return render(
         request,
