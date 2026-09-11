@@ -1,0 +1,3 @@
+# Copiar a terraform.tfvars (gitignored) y completar con valores reales.
+key_name         = "zennin-demo-ec2"
+allowed_ssh_cidr = "TU_IP_PUBLICA/32"
