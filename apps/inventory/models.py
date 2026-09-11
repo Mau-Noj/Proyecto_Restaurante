@@ -73,6 +73,7 @@ class StockMovement(models.Model):
         MERMA = "MERMA", "Merma"
         CADUCIDAD = "CADUCIDAD", "Caducidad"
         VENTA = "VENTA", "Venta"
+        DEVOLUCION = "DEVOLUCION", "Devolución"
 
     ingredient = models.ForeignKey(Ingredient, on_delete=models.PROTECT, related_name="movements")
     movement_type = models.CharField("Movimiento", max_length=20, choices=MovementType.choices)

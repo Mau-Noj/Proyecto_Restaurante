@@ -12,6 +12,7 @@ _SIGN = {
     StockMovement.MovementType.MERMA: -1,
     StockMovement.MovementType.CADUCIDAD: -1,
     StockMovement.MovementType.VENTA: -1,
+    StockMovement.MovementType.DEVOLUCION: 1,
 }
 
 
@@ -84,3 +85,19 @@ def discount_recipe_for_order(order, created_by) -> list[Ingredient]:
             if ingredient.stock < 0 or ingredient.status in ("CRITICO", "BAJO"):
                 low_stock.append(ingredient)
     return low_stock
+
+
+def reverse_recipe_for_item(item, created_by) -> None:
+    """Devuelve al stock los ingredientes de un item cancelado antes de prepararse.
+
+    Contraparte de `discount_recipe_for_order`, pero a nivel de un solo
+    OrderItem (KDS cancela platillos individuales, no el pedido completo).
+    """
+    for recipe_item in item.product.recipe_items.select_related("ingredient"):
+        register_movement(
+            ingredient=recipe_item.ingredient,
+            movement_type=StockMovement.MovementType.DEVOLUCION,
+            quantity=recipe_item.quantity * item.quantity,
+            created_by=created_by,
+            reference=f"Cancelado: Pedido #{item.order_id} - {item.product.name}",
+        )

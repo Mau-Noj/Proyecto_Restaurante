@@ -61,7 +61,12 @@
 </span>
 {% if item.notes %}<span class="receipt-row-notes">{{ item.notes }}</span>{% endif %}
 </span>
+<div class="flex items-center gap-2">
+<button type="button" class="receipt-cancel-btn" aria-label="Cancelar platillo" title="Cancelar platillo" onclick="openCancelItemModal(this.closest('form'), '{{ item.product.name|escapejs }}', '{% url "kds:cancel_item" item.pk %}')">
+<span class="material-symbols-outlined text-[16px]">close</span>
+</button>
 <button type="submit" class="receipt-start-btn">Empezar</button>
+</div>
 </div>
 </form>
 {% elif item.status == "EN_PREPARACION" %}
@@ -79,6 +84,16 @@
 <input type="checkbox" class="receipt-check" onchange="deliverRow(this)"/>
 </label>
 </form>
+{% elif item.status == "CANCELADO" %}
+<div class="receipt-row is-cancelled">
+<span class="receipt-row-text">
+<span class="receipt-row-name">
+{{ item.product.name }}{% if item.quantity > 1 %} &times;{{ item.quantity }}{% endif %}
+<span class="receipt-status-badge is-cancelled">Cancelado</span>
+</span>
+{% if item.notes %}<span class="receipt-row-notes">{{ item.notes }}</span>{% endif %}
+</span>
+</div>
 {% else %}
 <div class="receipt-row is-done">
 <span class="receipt-row-text">
@@ -97,8 +112,39 @@
 </div>
 </main>
 
+<!-- Modal de confirmacion (reemplaza el confirm() nativo del navegador) -->
+<div id="cancel-item-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm px-4">
+<div class="glass-panel rounded-2xl border border-red-500/40 p-8 max-w-sm w-full">
+<div class="flex items-center gap-3 mb-3">
+<span class="material-symbols-outlined text-3xl text-red-400">warning</span>
+<h3 class="font-headline-md text-lg font-bold text-white">¿Cancelar platillo?</h3>
+</div>
+<p id="cancel-item-modal-text" class="text-gray-400 text-sm mb-6">Se devolverá el stock de sus ingredientes.</p>
+<div class="flex gap-3">
+<button type="button" onclick="document.getElementById('cancel-item-modal').classList.add('hidden')" class="flex-1 h-11 rounded-xl border border-white/10 text-gray-300 hover:text-white transition-all text-sm">Volver</button>
+<button type="button" id="cancel-item-confirm-btn" class="flex-1 h-11 bg-red-500/20 border border-red-500/50 text-red-400 rounded-xl hover:bg-red-500/30 transition-all text-sm">Sí, cancelar</button>
+</div>
+</div>
+</div>
+
 <script>
     let deliveringInProgress = false;
+    let cancelItemTargetForm = null;
+
+    function openCancelItemModal(form, productName, cancelUrl) {
+        cancelItemTargetForm = form;
+        cancelItemTargetForm.dataset.cancelUrl = cancelUrl;
+        document.getElementById('cancel-item-modal-text').textContent =
+            `"${productName}" se marcará como cancelado y se devolverá el stock de sus ingredientes.`;
+        document.getElementById('cancel-item-modal').classList.remove('hidden');
+    }
+
+    document.getElementById('cancel-item-confirm-btn').addEventListener('click', () => {
+        document.getElementById('cancel-item-modal').classList.add('hidden');
+        if (!cancelItemTargetForm) return;
+        cancelItemTargetForm.action = cancelItemTargetForm.dataset.cancelUrl;
+        cancelItemTargetForm.submit();
+    });
 
     function deliverRow(checkboxEl) {
         if (checkboxEl.disabled) return;

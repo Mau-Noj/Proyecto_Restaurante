@@ -61,7 +61,7 @@
 </div>
 
 {% if lines %}
-<form method="post" action="{% url 'tables:submit_order' table.number %}" class="mt-4">
+<form method="post" action="{% url 'tables:submit_order' table.number %}" class="mt-4" onsubmit="this.querySelector('button').disabled = true;">
 {% csrf_token %}
 <button type="submit" class="w-full h-12 bg-gradient-to-r from-neon-cyan/20 to-neon-violet/20 border border-neon-cyan/50 text-white rounded-xl font-headline-sm text-sm tracking-widest uppercase hover:bg-neon-cyan/30 transition-all">Enviar a Cocina / Bar</button>
 </form>

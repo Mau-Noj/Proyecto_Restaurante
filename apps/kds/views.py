@@ -8,6 +8,7 @@ from apps.accounts.decorators import staff_required
 from apps.catalog.models import Category
 from apps.employees.decorators import position_required
 from apps.employees.models import Employee
+from apps.inventory.services import reverse_recipe_for_item
 from apps.orders.models import Order, OrderItem
 
 from .notify import notify_station
@@ -47,10 +48,11 @@ def _table_receipts(station):
         )
         receipt["items"].extend(order.items.all())
 
+    resolved = (OrderItem.Status.ENTREGADO, OrderItem.Status.CANCELADO)
     receipts = [
         receipt
         for receipt in receipts_by_key.values()
-        if any(item.status != OrderItem.Status.ENTREGADO for item in receipt["items"])
+        if any(item.status not in resolved for item in receipt["items"])
     ]
     for receipt in receipts:
         receipt["items"].sort(key=lambda item: item.created_at)
@@ -103,6 +105,20 @@ def mark_delivered(request, item_id):
         item.delivered_at = timezone.now()
         item.delivered_by = request.user
         item.save(update_fields=["status", "delivered_at", "delivered_by"])
+        station = "bar" if item.product.category.station == Category.Station.BAR else "cocina"
+        notify_station(station)
+    if item.product.category.station == Category.Station.BAR:
+        return redirect("kds:bar")
+    return redirect("kds:kitchen")
+
+
+@position_required(Employee.Position.COCINERO, Employee.Position.BARTENDER)
+def cancel_item(request, item_id):
+    item = get_object_or_404(OrderItem, pk=item_id)
+    if request.method == "POST" and item.status == OrderItem.Status.PENDIENTE:
+        reverse_recipe_for_item(item, request.user)
+        item.status = OrderItem.Status.CANCELADO
+        item.save(update_fields=["status"])
         station = "bar" if item.product.category.station == Category.Station.BAR else "cocina"
         notify_station(station)
     if item.product.category.station == Category.Station.BAR:
