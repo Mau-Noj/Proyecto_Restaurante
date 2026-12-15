@@ -1,3 +1,4 @@
+import uuid
 from decimal import Decimal
 
 import pytest
@@ -144,6 +145,7 @@ class TestCloseBill:
             subtotal=Decimal("50"),
             total=Decimal("50"),
         )
+        PaymentSplit.objects.create(bill=bill, method="EFECTIVO", amount=bill.total)
         close_bill(bill, staff_user)
 
         bill.refresh_from_db()
@@ -159,6 +161,7 @@ class TestCloseBill:
             subtotal=Decimal("10"),
             total=Decimal("10"),
         )
+        PaymentSplit.objects.create(bill=bill, method="EFECTIVO", amount=bill.total)
         close_bill(bill, staff_user)
         bill.refresh_from_db()
         assert bill.status == Bill.Status.PAGADA
@@ -191,6 +194,7 @@ class TestBillDetailViewFlow:
                 "label": "Persona 1",
                 "method": PaymentSplit.Method.EFECTIVO,
                 "amount": str(bill.total),
+                "request_key": str(uuid.uuid4()),
             },
         )
         response = client.post(reverse("payments:confirm_bill", args=[bill.pk]))
@@ -252,9 +256,7 @@ class TestTakeoutFlow:
         client.force_login(cajero_user)
         water = Product.objects.get(name="Agua Pura")
 
-        client.post(
-            reverse("payments:takeout_cart_increment", args=[water.category_id, water.pk])
-        )
+        client.post(reverse("payments:takeout_cart_increment", args=[water.category_id, water.pk]))
         response = client.post(reverse("payments:takeout_checkout"))
 
         assert response.status_code == 302
@@ -268,15 +270,18 @@ class TestTakeoutFlow:
     def test_confirming_takeout_bill_returns_to_new_order_screen(self, client, cajero_user):
         client.force_login(cajero_user)
         water = Product.objects.get(name="Agua Pura")
-        client.post(
-            reverse("payments:takeout_cart_increment", args=[water.category_id, water.pk])
-        )
+        client.post(reverse("payments:takeout_cart_increment", args=[water.category_id, water.pk]))
         client.post(reverse("payments:takeout_checkout"))
         bill = Bill.objects.get(bill_type=Bill.BillType.LLEVAR)
 
         client.post(
             reverse("payments:add_bill_split", args=[bill.pk]),
-            {"label": "", "method": PaymentSplit.Method.EFECTIVO, "amount": str(bill.total)},
+            {
+                "label": "",
+                "method": PaymentSplit.Method.EFECTIVO,
+                "amount": str(bill.total),
+                "request_key": str(uuid.uuid4()),
+            },
         )
         response = client.post(reverse("payments:confirm_bill", args=[bill.pk]))
 
@@ -291,7 +296,7 @@ class TestReports:
         client.force_login(mesero_user)
         for url_name in ("report_by_waiter", "report_shift", "report_audit"):
             response = client.get(reverse(f"payments:{url_name}"))
-            assert response.status_code == 302
+            assert response.status_code == 403
 
     def test_report_by_waiter_shows_totals(self, client, staff_user):
         table = Table.objects.get(number=1)
@@ -303,6 +308,7 @@ class TestReports:
             tip=Decimal("10"),
             total=Decimal("110"),
         )
+        PaymentSplit.objects.create(bill=bill, method="EFECTIVO", amount=bill.total)
         close_bill(bill, staff_user)
 
         client.force_login(staff_user)

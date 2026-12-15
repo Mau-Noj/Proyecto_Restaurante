@@ -1,5 +1,8 @@
 from collections import defaultdict
 
+from django.contrib import messages
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import transaction
 from django.db.models import DurationField, ExpressionWrapper, F, Prefetch, Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
@@ -8,10 +11,23 @@ from apps.accounts.decorators import staff_required
 from apps.catalog.models import Category
 from apps.employees.decorators import position_required
 from apps.employees.models import Employee
-from apps.inventory.services import reverse_recipe_for_item
 from apps.orders.models import Order, OrderItem
+from apps.orders.services import cancel_order_item
 
 from .notify import notify_station
+
+
+def _require_item_station(user, item):
+    employee = getattr(user, "employee_profile", None)
+    if user.is_superuser or (employee and employee.position == Employee.Position.GERENTE):
+        return
+    required = (
+        Employee.Position.BARTENDER
+        if item.product.category.station == Category.Station.BAR
+        else Employee.Position.COCINERO
+    )
+    if employee is None or employee.position != required:
+        raise PermissionDenied
 
 
 def _table_receipts(station):
@@ -56,6 +72,8 @@ def _table_receipts(station):
     ]
     for receipt in receipts:
         receipt["items"].sort(key=lambda item: item.created_at)
+        pending = [item for item in receipt["items"] if item.status == OrderItem.Status.PENDIENTE]
+        receipt["next_item_id"] = pending[0].pk if pending else None
         receipt["oldest"] = min(item.created_at for item in receipt["items"])
     receipts.sort(key=lambda receipt: receipt["oldest"])
     return receipts
@@ -82,23 +100,27 @@ def bar_display(request):
 
 
 @position_required(Employee.Position.COCINERO, Employee.Position.BARTENDER)
+@transaction.atomic
 def start_preparing(request, item_id):
-    item = get_object_or_404(OrderItem, pk=item_id)
+    item = get_object_or_404(OrderItem.objects.select_for_update(), pk=item_id)
+    _require_item_station(request.user, item)
     if request.method == "POST" and item.status == OrderItem.Status.PENDIENTE:
         item.status = OrderItem.Status.EN_PREPARACION
         item.started_at = timezone.now()
         item.started_by = request.user
         item.save(update_fields=["status", "started_at", "started_by"])
         station = "bar" if item.product.category.station == Category.Station.BAR else "cocina"
-        notify_station(station)
+        transaction.on_commit(lambda: notify_station(station), robust=True)
     if item.product.category.station == Category.Station.BAR:
         return redirect("kds:bar")
     return redirect("kds:kitchen")
 
 
 @position_required(Employee.Position.COCINERO, Employee.Position.BARTENDER)
+@transaction.atomic
 def mark_delivered(request, item_id):
-    item = get_object_or_404(OrderItem, pk=item_id)
+    item = get_object_or_404(OrderItem.objects.select_for_update(), pk=item_id)
+    _require_item_station(request.user, item)
     deliverable = (OrderItem.Status.PENDIENTE, OrderItem.Status.EN_PREPARACION)
     if request.method == "POST" and item.status in deliverable:
         item.status = OrderItem.Status.ENTREGADO
@@ -106,7 +128,7 @@ def mark_delivered(request, item_id):
         item.delivered_by = request.user
         item.save(update_fields=["status", "delivered_at", "delivered_by"])
         station = "bar" if item.product.category.station == Category.Station.BAR else "cocina"
-        notify_station(station)
+        transaction.on_commit(lambda: notify_station(station), robust=True)
     if item.product.category.station == Category.Station.BAR:
         return redirect("kds:bar")
     return redirect("kds:kitchen")
@@ -115,12 +137,13 @@ def mark_delivered(request, item_id):
 @position_required(Employee.Position.COCINERO, Employee.Position.BARTENDER)
 def cancel_item(request, item_id):
     item = get_object_or_404(OrderItem, pk=item_id)
-    if request.method == "POST" and item.status == OrderItem.Status.PENDIENTE:
-        reverse_recipe_for_item(item, request.user)
-        item.status = OrderItem.Status.CANCELADO
-        item.save(update_fields=["status"])
-        station = "bar" if item.product.category.station == Category.Station.BAR else "cocina"
-        notify_station(station)
+    _require_item_station(request.user, item)
+    if request.method == "POST":
+        try:
+            cancel_order_item(item, request.user)
+        except ValidationError as exc:
+            for error in exc.messages:
+                messages.error(request, error)
     if item.product.category.station == Category.Station.BAR:
         return redirect("kds:bar")
     return redirect("kds:kitchen")
@@ -133,7 +156,9 @@ def report_prep_times(request):
     preparar" (started_at), se desglosa en espera en cola (created_at ->
     started_at) y preparación real (started_at -> delivered_at); si no,
     solo se conoce el total (created_at -> delivered_at)."""
-    total_duration = ExpressionWrapper(F("delivered_at") - F("created_at"), output_field=DurationField())
+    total_duration = ExpressionWrapper(
+        F("delivered_at") - F("created_at"), output_field=DurationField()
+    )
     items = (
         OrderItem.objects.filter(status=OrderItem.Status.ENTREGADO, delivered_at__isnull=False)
         .select_related("product", "delivered_by")
@@ -141,7 +166,14 @@ def report_prep_times(request):
     )
 
     by_product = defaultdict(
-        lambda: {"seconds": 0.0, "count": 0, "queue_seconds": 0.0, "queue_count": 0, "prep_seconds": 0.0, "prep_count": 0}
+        lambda: {
+            "seconds": 0.0,
+            "count": 0,
+            "queue_seconds": 0.0,
+            "queue_count": 0,
+            "prep_seconds": 0.0,
+            "prep_count": 0,
+        }
     )
     by_staff = defaultdict(lambda: {"seconds": 0.0, "count": 0})
     for item in items:

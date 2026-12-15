@@ -145,12 +145,8 @@ class TestCart:
         client.force_login(employee_user)
         product = Product.objects.get(name="Pizza Pepperoni")
 
-        client.post(
-            reverse("tables:cart_increment", args=[4, product.category_id, product.pk])
-        )
-        client.post(
-            reverse("tables:cart_increment", args=[4, product.category_id, product.pk])
-        )
+        client.post(reverse("tables:cart_increment", args=[4, product.category_id, product.pk]))
+        client.post(reverse("tables:cart_increment", args=[4, product.category_id, product.pk]))
 
         response = client.get(reverse("tables:category_products", args=[4, product.category_id]))
         items = {i["product"].pk: i["quantity"] for i in response.context["products"]}
@@ -160,9 +156,7 @@ class TestCart:
         client.force_login(employee_user)
         product = Product.objects.get(name="Pizza Pepperoni")
 
-        client.post(
-            reverse("tables:cart_decrement", args=[4, product.category_id, product.pk])
-        )
+        client.post(reverse("tables:cart_decrement", args=[4, product.category_id, product.pk]))
 
         response = client.get(reverse("tables:category_products", args=[4, product.category_id]))
         items = {i["product"].pk: i["quantity"] for i in response.context["products"]}
@@ -172,9 +166,7 @@ class TestCart:
         client.force_login(employee_user)
         product = Product.objects.get(name="Pizza Pepperoni")
 
-        client.post(
-            reverse("tables:cart_increment", args=[1, product.category_id, product.pk])
-        )
+        client.post(reverse("tables:cart_increment", args=[1, product.category_id, product.pk]))
 
         response = client.get(reverse("tables:category_products", args=[2, product.category_id]))
         items = {i["product"].pk: i["quantity"] for i in response.context["products"]}
@@ -288,7 +280,8 @@ class TestTableDetailByStatus:
         client.force_login(employee_user)
         response = client.get(reverse("tables:detail", args=[1]))
         content = response.content.decode()
-        assert "Agregar productos" in content
+        for category in Category.objects.all():
+            assert reverse("tables:category_products", args=[1, category.pk]) in content
         assert "Pagar Cuenta" not in content
 
     def test_ocupada_table_offers_pagar_cuenta(self, client, employee_user):

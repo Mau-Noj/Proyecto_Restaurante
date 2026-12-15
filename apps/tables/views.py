@@ -2,13 +2,13 @@ from decimal import Decimal
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 
 from apps.catalog.models import Category, Product
-from apps.inventory.services import discount_recipe_for_order
-from apps.kds.notify import notify_order_stations
-from apps.orders.models import Order, OrderItem
+from apps.orders.services import cart_key, reset_cart_key, submit_cart
 
 from .models import Table
 
@@ -17,9 +17,9 @@ def _table_cart(request, number: int) -> dict:
     """Carrito por mesa, guardado en la sesion del navegador:
     {product_id: {"quantity": cantidad, "notes": "sin cebolla"}}.
 
-    Todavia no hay modelo de Orden en la base de datos - esto permite armar
-    el pedido antes de construirlo, sin duplicar ordenes por mesa.
+    El carrito se convierte en un pedido confirmado al enviarlo.
     """
+    cart_key(request, f"table-{number}")
     cart = request.session.setdefault("cart", {})
     return cart.setdefault(str(number), {})
 
@@ -64,8 +64,9 @@ def table_detail(request, number):
 
 
 @login_required(login_url="accounts:login_empleado")
+@transaction.atomic
 def mark_table_clean(request, number):
-    table = get_object_or_404(Table, number=number)
+    table = get_object_or_404(Table.objects.select_for_update(), number=number)
     if request.method == "POST" and table.status == Table.Status.LIMPIEZA:
         table.status = Table.Status.LIBRE
         table.save(update_fields=["status"])
@@ -166,7 +167,13 @@ def preorder(request, number):
     return render(
         request,
         "tables/preorder.html",
-        {"table": table, "categories": categories, "lines": lines, "total": total},
+        {
+            "table": table,
+            "categories": categories,
+            "lines": lines,
+            "total": total,
+            "request_key": cart_key(request, f"table-{number}"),
+        },
     )
 
 
@@ -176,21 +183,19 @@ def submit_order(request, number):
     table_cart = _table_cart(request, number)
 
     if request.method == "POST" and table_cart:
-        order = Order.objects.create(table=table, created_by=request.user)
-        for product_id, entry in table_cart.items():
-            quantity = entry.get("quantity", 0)
-            if quantity > 0:
-                OrderItem.objects.create(
-                    order=order,
-                    product_id=int(product_id),
-                    quantity=quantity,
-                    notes=entry.get("notes", ""),
-                )
-        low_stock = discount_recipe_for_order(order, request.user)
-        notify_order_stations(order)
-        table.status = Table.Status.OCUPADA
-        table.save(update_fields=["status"])
+        try:
+            _, low_stock = submit_cart(
+                cart=table_cart,
+                user=request.user,
+                table=table,
+                request_key=request.POST.get("request_key") or cart_key(request, f"table-{number}"),
+            )
+        except ValidationError as exc:
+            for error in exc.messages:
+                messages.error(request, error)
+            return redirect(reverse("tables:preorder", args=[number]))
         request.session["cart"][str(number)] = {}
+        reset_cart_key(request, f"table-{number}")
         request.session.modified = True
         messages.success(request, "Pedido enviado a cocina/bar.")
         for ingredient in low_stock:

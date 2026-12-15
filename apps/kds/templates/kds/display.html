@@ -28,6 +28,7 @@
 {% include "accounts/_employee_topbar.html" with breadcrumb=title %}
 
 <main class="relative z-10 max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-10">
+{% include "accounts/_messages.html" %}
 <div class="flex items-center gap-3 mb-6">
 <h2 class="font-headline-lg text-2xl font-bold text-white">{{ title }}</h2>
 <span id="connection-status" class="inline-flex items-center gap-1.5 text-[10px] font-label-md uppercase tracking-widest text-gray-500">
@@ -53,10 +54,11 @@
 {% if item.status == "PENDIENTE" %}
 <form method="post" action="{% url 'kds:start_preparing' item.pk %}" class="receipt-row-form">
 {% csrf_token %}
-<div class="receipt-row">
+<div class="receipt-row"{% if item.pk == receipt.next_item_id %} data-priority="next"{% endif %}>
 <span class="receipt-row-text">
 <span class="receipt-row-name">
 <span class="receipt-timer-dot" data-created="{{ item.created_at.isoformat }}"></span>
+{% if item.pk == receipt.next_item_id %}<span class="receipt-status-badge">Siguiente</span>{% endif %}
 {{ item.product.name }}{% if item.quantity > 1 %} &times;{{ item.quantity }}{% endif %}
 </span>
 {% if item.notes %}<span class="receipt-row-notes">{{ item.notes }}</span>{% endif %}
@@ -189,6 +191,12 @@
 
     const wsScheme = window.location.protocol === 'https:' ? 'wss' : 'ws';
     const socket = new WebSocket(`${wsScheme}://${window.location.host}/ws/kds/{{ station }}/`);
+
+    // Reconciliar con la base incluso si una notificación se perdió en Redis.
+    setInterval(() => {
+        const cancelling = !document.getElementById('cancel-item-modal').classList.contains('hidden');
+        if (!document.hidden && !deliveringInProgress && !cancelling) location.reload();
+    }, 30000);
 
     socket.onopen = () => setConnectionStatus(true);
 

@@ -18,6 +18,9 @@ class Order(models.Model):
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="orders_created"
     )
+    request_key = models.UUIDField(null=True, blank=True, unique=True, editable=False)
+    request_fingerprint = models.CharField(max_length=64, default="", editable=False)
+    inventory_applied = models.BooleanField(default=False, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -39,13 +42,19 @@ class OrderItem(models.Model):
 
     order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name="items")
     product = models.ForeignKey("catalog.Product", on_delete=models.PROTECT)
+    unit_price = models.DecimalField(max_digits=8, decimal_places=2)
+    product_name = models.CharField(max_length=150)
+    price_is_estimated = models.BooleanField(default=False, editable=False)
+    inventory_tracked = models.BooleanField(default=False, editable=False)
     quantity = models.PositiveSmallIntegerField(default=1)
     notes = models.CharField(
-        "Notas", max_length=200, blank=True, default="", help_text='Ej. "sin cebolla", "bien cocido"'
+        "Notas",
+        max_length=200,
+        blank=True,
+        default="",
+        help_text='Ej. "sin cebolla", "bien cocido"',
     )
-    status = models.CharField(
-        max_length=20, choices=Status.choices, default=Status.PENDIENTE
-    )
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDIENTE)
     created_at = models.DateTimeField(auto_now_add=True)
     started_at = models.DateTimeField(null=True, blank=True)
     started_by = models.ForeignKey(
@@ -67,5 +76,13 @@ class OrderItem(models.Model):
     class Meta:
         ordering = ["created_at"]
 
+    def save(self, *args, **kwargs):
+        if self._state.adding:
+            if self.unit_price is None:
+                self.unit_price = self.product.price
+            if not self.product_name:
+                self.product_name = self.product.name
+        return super().save(*args, **kwargs)
+
     def __str__(self):
-        return f"{self.quantity} × {self.product.name}"
+        return f"{self.quantity} × {self.product_name}"

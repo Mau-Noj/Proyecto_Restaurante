@@ -1,3 +1,4 @@
+import uuid
 from decimal import Decimal
 
 from django import forms
@@ -105,6 +106,7 @@ class DiscountForm(forms.Form):
 
 
 class SplitForm(forms.Form):
+    request_key = forms.UUIDField(widget=forms.HiddenInput, initial=uuid.uuid4)
     label = forms.CharField(
         label="Nombre o NIT",
         max_length=50,

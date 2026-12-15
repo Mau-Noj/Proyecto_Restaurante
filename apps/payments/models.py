@@ -1,3 +1,4 @@
+import uuid
 from decimal import Decimal
 
 from django.conf import settings
@@ -29,7 +30,9 @@ class Bill(models.Model):
     )
     subtotal = models.DecimalField("Subtotal", max_digits=10, decimal_places=2, default=0)
     tip = models.DecimalField("Propina", max_digits=10, decimal_places=2, default=0)
-    discount = models.DecimalField("Descuento / Cortesía", max_digits=10, decimal_places=2, default=0)
+    discount = models.DecimalField(
+        "Descuento / Cortesía", max_digits=10, decimal_places=2, default=0
+    )
     total = models.DecimalField("Total", max_digits=10, decimal_places=2, default=0)
     opened_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="bills_opened"
@@ -46,6 +49,13 @@ class Bill(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["table"],
+                condition=models.Q(status="ABIERTA"),
+                name="one_open_bill_per_table",
+            ),
+        ]
         verbose_name = "Cuenta"
         verbose_name_plural = "Cuentas"
 
@@ -72,6 +82,7 @@ class PaymentSplit(models.Model):
         PAGO_MOVIL = "PAGO_MOVIL", "Pago Móvil"
 
     bill = models.ForeignKey(Bill, on_delete=models.CASCADE, related_name="splits")
+    request_key = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     label = models.CharField("Persona", max_length=50, blank=True)
     method = models.CharField("Método", max_length=20, choices=Method.choices)
     amount = models.DecimalField("Monto", max_digits=10, decimal_places=2)
@@ -84,3 +95,17 @@ class PaymentSplit(models.Model):
 
     def __str__(self):
         return f"{self.label or self.get_method_display()} · Q{self.amount}"
+
+
+class PaymentEvent(models.Model):
+    """Historial de acciones sobre una cuenta; importes serializados como decimales."""
+
+    bill = models.ForeignKey(Bill, on_delete=models.PROTECT, related_name="events")
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT)
+    request_key = models.UUIDField(null=True, unique=True, editable=False)
+    action = models.CharField(max_length=30)
+    details = models.JSONField(default=dict)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at", "pk"]

@@ -12,8 +12,8 @@ from django.urls import reverse
 def test_login_page_has_tour_buttons_and_anchors(client, url_name, anchors):
     response = client.get(reverse(url_name))
     content = response.content.decode()
-    assert "Ver Premium" in content
-    assert "Ver Gold" in content
+    assert "Ver Zennin" in content
+    assert "Ver Zennin Shin" in content
     assert "feature-tour.js" in content
     for anchor_id in anchors:
         assert f'id="{anchor_id}"' in content
