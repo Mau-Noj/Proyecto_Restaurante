@@ -9,6 +9,7 @@ EXEMPT_URL_NAMES = {
     "accounts:login_admin",
     "accounts:login_empleado",
     "healthz",
+    "readyz",
 }
 
 

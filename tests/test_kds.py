@@ -28,9 +28,7 @@ def bartender_user(django_user_model):
         password="s3cret-pass",
         must_change_password=False,
     )
-    Employee.objects.create(
-        user=user, position=Employee.Position.BARTENDER, hire_date="2026-01-01"
-    )
+    Employee.objects.create(user=user, position=Employee.Position.BARTENDER, hire_date="2026-01-01")
     return user
 
 
@@ -97,7 +95,8 @@ class TestKitchenDisplay:
         client.force_login(cocinero_user)
         response = client.get(reverse("kds:kitchen"))
 
-        assert response.content.decode().count("border-emerald-400/60") == 1
+        assert response.content.decode().count('data-priority="next"') == 1
+        assert response.context["receipts"][0]["next_item_id"] == order.items.first().pk
 
     def test_shows_takeout_orders_without_a_table(self, client, cocinero_user):
         pizza = Product.objects.get(name="Pizza Pepperoni")
@@ -149,9 +148,7 @@ class TestMarkDelivered:
         response = client.get(reverse("kds:kitchen"))
         assert "Pizza Pepperoni" not in response.content.decode()
 
-    def test_delivering_bar_item_redirects_to_bar(
-        self, client, bartender_user, order_with_items
-    ):
+    def test_delivering_bar_item_redirects_to_bar(self, client, bartender_user, order_with_items):
         client.force_login(bartender_user)
         item = order_with_items.items.get(product__name="Cerveza")
 
@@ -179,7 +176,12 @@ class TestNotify:
         assert set(notified) == {"cocina", "bar"}
 
     def test_mark_delivered_notifies_its_station(
-        self, monkeypatch, client, cocinero_user, order_with_items
+        self,
+        monkeypatch,
+        client,
+        cocinero_user,
+        order_with_items,
+        django_capture_on_commit_callbacks,
     ):
         notified = []
         monkeypatch.setattr(
@@ -188,6 +190,7 @@ class TestNotify:
         client.force_login(cocinero_user)
         item = order_with_items.items.get(product__name="Pizza Pepperoni")
 
-        client.post(reverse("kds:mark_delivered", args=[item.pk]))
+        with django_capture_on_commit_callbacks(execute=True):
+            client.post(reverse("kds:mark_delivered", args=[item.pk]))
 
         assert notified == ["cocina"]

@@ -1,12 +1,12 @@
 import logging
 from decimal import Decimal
 
+from django.core.exceptions import ValidationError
 from django.db import transaction
 
 from .models import Ingredient, StockMovement
 
 logger = logging.getLogger(__name__)
-
 _SIGN = {
     StockMovement.MovementType.COMPRA: 1,
     StockMovement.MovementType.MERMA: -1,
@@ -24,80 +24,93 @@ def register_movement(
     quantity: Decimal,
     created_by,
     reference: str = "",
+    order_item=None,
 ) -> StockMovement:
-    """Registra un movimiento y ajusta el stock.
-
-    No bloquea el movimiento cuando el stock queda en negativo o por debajo
-    del mínimo: en un restaurante la comanda ya salió a cocina, así que
-    frenar el flujo por un descuadre de inventario haría más daño que el
-    descuadre mismo. En su lugar se deja un log/alerta para que bodega lo
-    revise (ver también `discount_recipe_for_order`, que junta esos avisos
-    para mostrárselos a quien envía el pedido).
-    """
-    ingredient.stock = ingredient.stock + (_SIGN[movement_type] * quantity)
-    ingredient.save(update_fields=["stock", "updated_at"])
-    if ingredient.stock < 0:
-        logger.warning(
-            "Stock negativo: '%s' quedó en %s %s tras %s (%s)",
-            ingredient.name,
-            ingredient.stock,
-            ingredient.unit,
-            movement_type,
-            reference,
-        )
-    elif ingredient.status in ("CRITICO", "BAJO"):
-        logger.info(
-            "Stock bajo (%s): '%s' quedó en %s %s (mínimo %s) tras %s",
-            ingredient.status,
-            ingredient.name,
-            ingredient.stock,
-            ingredient.unit,
-            ingredient.min_stock,
-            movement_type,
-        )
+    quantity = Decimal(quantity)
+    if movement_type not in _SIGN or not quantity.is_finite() or quantity <= 0:
+        raise ValidationError("El movimiento requiere un tipo válido y una cantidad positiva.")
+    if quantity != quantity.quantize(Decimal("0.01")):
+        raise ValidationError("La cantidad admite como máximo dos decimales.")
+    # Leer el saldo dentro del bloqueo evita perder ventas simultáneas.
+    locked = Ingredient.objects.select_for_update().get(pk=ingredient.pk)
+    locked.stock += _SIGN[movement_type] * quantity
+    locked.save(update_fields=["stock", "updated_at"])
+    ingredient.stock = locked.stock
+    if locked.stock < 0:
+        logger.warning("Stock negativo: ingrediente %s después de %s", locked.pk, movement_type)
     return StockMovement.objects.create(
-        ingredient=ingredient,
+        ingredient=locked,
         movement_type=movement_type,
         quantity=quantity,
         reference=reference,
         created_by=created_by,
+        order_item=order_item,
     )
 
 
+@transaction.atomic
 def discount_recipe_for_order(order, created_by) -> list[Ingredient]:
-    """Descuenta stock de ingredientes según receta al enviar un pedido a cocina/bar.
+    from apps.orders.models import Order
 
-    Devuelve los ingredientes que quedaron en negativo o en stock bajo/crítico,
-    para que quien envió el pedido reciba el aviso de inmediato.
-    """
-    target = f"Mesa {order.table.number}" if order.table_id else "Para Llevar"
-    low_stock = []
-    for item in order.items.select_related("product"):
-        for recipe_item in item.product.recipe_items.select_related("ingredient"):
+    order = Order.objects.select_for_update().get(pk=order.pk)
+    if order.inventory_applied:
+        return []
+    items = list(order.items.select_related("product").prefetch_related("product__recipe_items"))
+    ingredient_ids = sorted({r.ingredient_id for i in items for r in i.product.recipe_items.all()})
+    # Todos los pedidos toman ingredientes en el mismo orden para evitar interbloqueos.
+    ingredients = {
+        i.pk: i
+        for i in Ingredient.objects.select_for_update().filter(pk__in=ingredient_ids).order_by("pk")
+    }
+    for item in items:
+        for recipe in item.product.recipe_items.all():
             register_movement(
-                ingredient=recipe_item.ingredient,
+                ingredient=ingredients[recipe.ingredient_id],
                 movement_type=StockMovement.MovementType.VENTA,
-                quantity=recipe_item.quantity * item.quantity,
+                quantity=recipe.quantity * item.quantity,
                 created_by=created_by,
-                reference=f"Pedido #{order.pk} - {target}",
+                reference=f"Pedido #{order.pk}",
+                order_item=item,
             )
-            ingredient = recipe_item.ingredient
-            if ingredient.stock < 0 or ingredient.status in ("CRITICO", "BAJO"):
-                low_stock.append(ingredient)
-    return low_stock
+        item.inventory_tracked = True
+        item.save(update_fields=["inventory_tracked"])
+    order.inventory_applied = True
+    order.save(update_fields=["inventory_applied"])
+    return [i for i in ingredients.values() if i.status in ("CRITICO", "BAJO")]
 
 
+@transaction.atomic
 def reverse_recipe_for_item(item, created_by) -> None:
-    """Devuelve al stock los ingredientes de un item cancelado antes de prepararse.
+    """Devuelve el consumo registrado, aunque la receta haya cambiado después."""
+    from apps.orders.models import OrderItem
 
-    Contraparte de `discount_recipe_for_order`, pero a nivel de un solo
-    OrderItem (KDS cancela platillos individuales, no el pedido completo).
-    """
-    for recipe_item in item.product.recipe_items.select_related("ingredient"):
+    item = OrderItem.objects.select_for_update().get(pk=item.pk)
+    if not item.inventory_tracked:
+        raise ValidationError(
+            "Este pedido no tiene un consumo de inventario verificable. "
+            "Gerencia debe revisar sus movimientos antes de cancelarlo."
+        )
+    sales = list(
+        item.stock_movements.filter(movement_type=StockMovement.MovementType.VENTA).order_by(
+            "ingredient_id"
+        )
+    )
+    ingredients = {
+        i.pk: i
+        for i in Ingredient.objects.select_for_update()
+        .filter(pk__in=[s.ingredient_id for s in sales])
+        .order_by("pk")
+    }
+    for sale in sales:
+        if item.stock_movements.filter(
+            ingredient_id=sale.ingredient_id, movement_type=StockMovement.MovementType.DEVOLUCION
+        ).exists():
+            continue
         register_movement(
-            ingredient=recipe_item.ingredient,
+            ingredient=ingredients[sale.ingredient_id],
             movement_type=StockMovement.MovementType.DEVOLUCION,
-            quantity=recipe_item.quantity * item.quantity,
+            quantity=sale.quantity,
             created_by=created_by,
-            reference=f"Cancelado: Pedido #{item.order_id} - {item.product.name}",
+            reference=f"Cancelado: pedido #{item.order_id}",
+            order_item=item,
         )

@@ -26,7 +26,7 @@ ENV DEBUG=False SECRET_KEY=build-time-key-unused-at-runtime \
     REDIS_URL=redis://localhost:6379/0
 RUN python manage.py collectstatic --noinput
 
-RUN chown -R app:app /app
+RUN mkdir -p /app/media && chown -R app:app /app
 USER app
 EXPOSE 8000
 CMD ["daphne", "-b", "0.0.0.0", "-p", "8000", "config.asgi:application"]

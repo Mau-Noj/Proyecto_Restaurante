@@ -76,6 +76,13 @@ class StockMovement(models.Model):
         DEVOLUCION = "DEVOLUCION", "Devolución"
 
     ingredient = models.ForeignKey(Ingredient, on_delete=models.PROTECT, related_name="movements")
+    order_item = models.ForeignKey(
+        "orders.OrderItem",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="stock_movements",
+    )
     movement_type = models.CharField("Movimiento", max_length=20, choices=MovementType.choices)
     quantity = models.DecimalField("Cantidad", max_digits=10, decimal_places=2)
     reference = models.CharField("Referencia", max_length=200, blank=True)
@@ -86,6 +93,15 @@ class StockMovement(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["order_item", "ingredient", "movement_type"],
+                name="unique_item_stock_movement",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(quantity__gt=0), name="stock_quantity_positive"
+            ),
+        ]
         verbose_name = "Movimiento de inventario"
         verbose_name_plural = "Movimientos de inventario"
 

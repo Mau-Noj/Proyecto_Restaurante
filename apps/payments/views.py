@@ -3,7 +3,7 @@ from datetime import timedelta
 from decimal import Decimal
 
 from django.contrib import messages
-from django.contrib.auth.decorators import login_required
+from django.db import transaction
 from django.db.models import Count, DecimalField, ExpressionWrapper, F, Sum
 from django.db.models.functions import ExtractHour
 from django.shortcuts import get_object_or_404, redirect, render
@@ -11,22 +11,25 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_date
 
-from apps.accounts.decorators import staff_required
 from apps.catalog.models import Category, Product
 from apps.employees.decorators import position_required
 from apps.employees.models import Employee
-from apps.inventory.services import discount_recipe_for_order
-from apps.kds.notify import notify_order_stations
 from apps.orders.models import Order, OrderItem
+from apps.orders.services import cart_key, reset_cart_key, submit_cart
 from apps.tables.models import Table
 
 from .forms import DISCOUNT_PRESETS, TIP_PRESETS, DiscountForm, SplitForm, TipForm
 from .models import Bill, PaymentSplit
+from .permissions import can_collect, can_manage, payment_access
 from .services import (
+    add_split,
     bill_lines,
+    cancel_table_collection,
     close_bill,
+    lock_bill,
     open_bill_for_table,
     open_bill_for_takeout,
+    remove_split,
     set_discount,
     set_tip,
 )
@@ -34,7 +37,7 @@ from .services import (
 # --- Mesa: abrir/cancelar el cobro de una mesa (mesero) ---------------------
 
 
-@login_required(login_url="accounts:login_empleado")
+@payment_access()
 def open_table_bill(request, number):
     table = get_object_or_404(Table, number=number)
     if request.method == "POST":
@@ -43,19 +46,18 @@ def open_table_bill(request, number):
     return redirect(reverse("tables:detail", args=[number]))
 
 
-@login_required(login_url="accounts:login_empleado")
+@payment_access()
 def cancel_table_bill(request, number):
     table = get_object_or_404(Table, number=number)
     if request.method == "POST" and table.status == Table.Status.CUENTA_PEDIDA:
-        table.status = Table.Status.OCUPADA
-        table.save(update_fields=["status"])
+        cancel_table_collection(table)
     return redirect(reverse("tables:detail", args=[number]))
 
 
 # --- Pantalla de Reportar Pago (compartida: mesa y para llevar) ------------
 
 
-@login_required(login_url="accounts:login_empleado")
+@payment_access()
 def bill_detail(request, pk):
     bill = get_object_or_404(Bill, pk=pk)
     tip_form = TipForm(subtotal=bill.subtotal)
@@ -75,6 +77,9 @@ def bill_detail(request, pk):
         "payments/bill_detail.html",
         {
             "bill": bill,
+            "can_collect": can_collect(request.user),
+            "can_discount": can_manage(request.user),
+            "estimated_prices": bill.orders.filter(items__price_is_estimated=True).exists(),
             "lines": bill_lines(bill),
             "tip_form": tip_form,
             "split_form": split_form,
@@ -85,13 +90,14 @@ def bill_detail(request, pk):
     )
 
 
-@login_required(login_url="accounts:login_empleado")
+@payment_access()
+@transaction.atomic
 def set_bill_tip(request, pk):
-    bill = get_object_or_404(Bill, pk=pk)
+    bill = lock_bill(get_object_or_404(Bill, pk=pk))
     if request.method == "POST":
         form = TipForm(request.POST, subtotal=bill.subtotal)
         if form.is_valid():
-            set_tip(bill, form.cleaned_data["tip"])
+            set_tip(bill, form.cleaned_data["tip"], request.user)
         else:
             for error in form.non_field_errors():
                 messages.error(request, error)
@@ -101,13 +107,14 @@ def set_bill_tip(request, pk):
     return redirect(reverse("payments:bill_detail", args=[bill.pk]))
 
 
-@login_required(login_url="accounts:login_empleado")
+@payment_access(management=True)
+@transaction.atomic
 def set_bill_discount(request, pk):
-    bill = get_object_or_404(Bill, pk=pk)
+    bill = lock_bill(get_object_or_404(Bill, pk=pk))
     if request.method == "POST":
         form = DiscountForm(request.POST, base_total=bill.subtotal + bill.tip)
         if form.is_valid():
-            set_discount(bill, form.cleaned_data["discount"])
+            set_discount(bill, form.cleaned_data["discount"], request.user)
         else:
             for error in form.non_field_errors():
                 messages.error(request, error)
@@ -117,14 +124,17 @@ def set_bill_discount(request, pk):
     return redirect(reverse("payments:bill_detail", args=[bill.pk]))
 
 
-@login_required(login_url="accounts:login_empleado")
+@payment_access()
+@transaction.atomic
 def add_bill_split(request, pk):
-    bill = get_object_or_404(Bill, pk=pk)
+    bill = lock_bill(get_object_or_404(Bill, pk=pk))
     if request.method == "POST":
         form = SplitForm(request.POST)
         if form.is_valid():
-            PaymentSplit.objects.create(
+            add_split(
                 bill=bill,
+                actor=request.user,
+                request_key=form.cleaned_data["request_key"],
                 label=form.cleaned_data["label"],
                 method=form.cleaned_data["method"],
                 amount=form.cleaned_data["amount"],
@@ -136,21 +146,20 @@ def add_bill_split(request, pk):
     return redirect(reverse("payments:bill_detail", args=[bill.pk]))
 
 
-@login_required(login_url="accounts:login_empleado")
+@payment_access()
+@transaction.atomic
 def remove_bill_split(request, pk, split_id):
-    bill = get_object_or_404(Bill, pk=pk)
+    bill = lock_bill(get_object_or_404(Bill, pk=pk))
     if request.method == "POST":
-        PaymentSplit.objects.filter(pk=split_id, bill=bill).delete()
+        remove_split(bill, split_id, request.user)
     return redirect(reverse("payments:bill_detail", args=[bill.pk]))
 
 
-@login_required(login_url="accounts:login_empleado")
+@payment_access()
+@transaction.atomic
 def confirm_bill(request, pk):
-    bill = get_object_or_404(Bill, pk=pk)
+    bill = lock_bill(get_object_or_404(Bill, pk=pk))
     if request.method == "POST":
-        if bill.balance_due > 0:
-            messages.error(request, "Todavía falta cubrir el total de la cuenta.")
-            return redirect(reverse("payments:bill_detail", args=[bill.pk]))
         close_bill(bill, request.user)
         messages.success(request, "Pago confirmado.")
         if bill.bill_type == Bill.BillType.MESA:
@@ -163,6 +172,7 @@ def confirm_bill(request, pk):
 
 
 def _takeout_cart(request) -> dict:
+    cart_key(request, "takeout")
     return request.session.setdefault("takeout_cart", {})
 
 
@@ -230,23 +240,31 @@ def takeout_cart_view(request):
         subtotal = product.price * quantity
         total += subtotal
         lines.append({"product": product, "quantity": quantity, "subtotal": subtotal})
-    return render(request, "payments/takeout_cart.html", {"lines": lines, "total": total})
+    return render(
+        request,
+        "payments/takeout_cart.html",
+        {
+            "lines": lines,
+            "total": total,
+            "request_key": cart_key(request, "takeout"),
+        },
+    )
 
 
 @position_required(Employee.Position.CAJERO)
+@payment_access()
+@transaction.atomic
 def takeout_checkout(request):
     takeout_cart = _takeout_cart(request)
     if request.method == "POST" and takeout_cart:
-        order = Order.objects.create(table=None, created_by=request.user)
-        for product_id, quantity in takeout_cart.items():
-            if quantity > 0:
-                OrderItem.objects.create(
-                    order=order, product_id=int(product_id), quantity=quantity
-                )
-        discount_recipe_for_order(order, request.user)
-        notify_order_stations(order)
+        order, _ = submit_cart(
+            cart={pid: {"quantity": qty} for pid, qty in takeout_cart.items()},
+            user=request.user,
+            request_key=request.POST.get("request_key") or cart_key(request, "takeout"),
+        )
         bill = open_bill_for_takeout(order, request.user)
         request.session["takeout_cart"] = {}
+        reset_cart_key(request, "takeout")
         request.session.modified = True
         return redirect(reverse("payments:bill_detail", args=[bill.pk]))
     return redirect(reverse("payments:takeout_cart"))
@@ -255,12 +273,12 @@ def takeout_checkout(request):
 # --- Reportes (admin) --------------------------------------------------------
 
 
-@staff_required
+@payment_access(management=True)
 def index(request):
     return render(request, "payments/index.html")
 
 
-@staff_required
+@payment_access(management=True)
 def report_by_waiter(request):
     bills = Bill.objects.filter(status=Bill.Status.PAGADA).select_related("closed_by")
     rows = {}
@@ -276,7 +294,7 @@ def report_by_waiter(request):
     return render(request, "payments/report_by_waiter.html", {"rows": rows.values()})
 
 
-@staff_required
+@payment_access(management=True)
 def report_shift(request):
     date_param = request.GET.get("fecha")
     target_date = parse_date(date_param) if date_param else timezone.localdate()
@@ -316,7 +334,7 @@ def report_shift(request):
     )
 
 
-@staff_required
+@payment_access(management=True)
 def report_audit(request):
     bills = Bill.objects.filter(status=Bill.Status.PAGADA).select_related("table", "closed_by")
     waiter_totals = defaultdict(lambda: {"sales": Decimal("0"), "tips": Decimal("0")})
@@ -341,20 +359,22 @@ def report_audit(request):
     )
 
 
-@staff_required
+@payment_access(management=True)
 def report_top_products(request):
     """Platos más vendidos y horas pico (RF-BI), en un rango de fechas (30 días por defecto)."""
     hasta = parse_date(request.GET.get("hasta", "")) or timezone.localdate()
     desde = parse_date(request.GET.get("desde", "")) or hasta - timedelta(days=30)
 
     items = OrderItem.objects.filter(
-        order__created_at__date__gte=desde, order__created_at__date__lte=hasta
-    )
+        order__bill__status=Bill.Status.PAGADA,
+        order__bill__closed_at__date__gte=desde,
+        order__bill__closed_at__date__lte=hasta,
+    ).exclude(status=OrderItem.Status.CANCELADO)
     revenue_expr = ExpressionWrapper(
-        F("quantity") * F("product__price"), output_field=DecimalField(max_digits=12, decimal_places=2)
+        F("quantity") * F("unit_price"), output_field=DecimalField(max_digits=12, decimal_places=2)
     )
     product_rows = list(
-        items.values("product__name")
+        items.values("product_name")
         .annotate(total_quantity=Sum("quantity"), total_revenue=Sum(revenue_expr))
         .order_by("-total_quantity")[:15]
     )
@@ -376,7 +396,7 @@ def report_top_products(request):
             "desde": desde,
             "hasta": hasta,
             "product_rows": product_rows,
-            "chart_product_labels": [row["product__name"] for row in product_rows],
+            "chart_product_labels": [row["product_name"] for row in product_rows],
             "chart_product_quantities": [row["total_quantity"] for row in product_rows],
             "chart_hour_labels": hour_labels,
             "chart_hour_data": hour_data,
